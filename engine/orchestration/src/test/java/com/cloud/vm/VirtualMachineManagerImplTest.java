@@ -2932,7 +2932,7 @@ public class VirtualMachineManagerImplTest {
 
         assertTrue(virtualMachineManagerImpl.processCommands(hostMockId, 1L, new Command[] {ping}));
 
-        verify(powerStateSyncMock, never()).processHostVmStatePingReport(anyLong(), any(), anyBoolean());
+        verify(powerStateSyncMock, never()).processHostVmStatePingReport(anyLong(), any(), anyBoolean(), any());
         verifyStalledVmScan(0);
     }
 
@@ -2943,7 +2943,7 @@ public class VirtualMachineManagerImplTest {
 
         assertTrue(virtualMachineManagerImpl.processCommands(hostMockId, 1L, new Command[] {ping}));
 
-        verify(powerStateSyncMock).processHostVmStatePingReport(hostMockId, report, false);
+        verify(powerStateSyncMock).processHostVmStatePingReport(hostMockId, report, false, Collections.emptyList());
         verifyStalledVmScan(1);
     }
 
@@ -2953,7 +2953,7 @@ public class VirtualMachineManagerImplTest {
 
         assertTrue(virtualMachineManagerImpl.processCommands(hostMockId, 1L, new Command[] {ping}));
 
-        verify(powerStateSyncMock, never()).processHostVmStatePingReport(anyLong(), any(), anyBoolean());
+        verify(powerStateSyncMock, never()).processHostVmStatePingReport(anyLong(), any(), anyBoolean(), any());
         verifyStalledVmScan(1);
     }
 
@@ -2964,5 +2964,39 @@ public class VirtualMachineManagerImplTest {
         assertTrue(virtualMachineManagerImpl.processCommands(hostMockId, 1L, new Command[] {ping}));
 
         verifyStalledVmScan(0);
+    }
+
+    private VMInstanceVO stalledInstance(String instanceName) {
+        VMInstanceVO instance = mock(VMInstanceVO.class);
+        Mockito.lenient().when(instance.getInstanceName()).thenReturn(instanceName);
+        Mockito.lenient().when(instance.getPowerStateUpdateTime()).thenReturn(new Date(0L));
+        return instance;
+    }
+
+    @Test
+    public void processCommandsLeavesUncheckedInstancesOutOfTheScan() {
+        PingRoutingCommand ping = prepareRoutingPingFromUpHost(HypervisorType.KVM, new HashMap<>());
+        ping.setUncheckedInstanceNames(Collections.singletonList("i-2-2-VM"));
+        VMInstanceVO checked = stalledInstance("i-2-1-VM");
+        VMInstanceVO unchecked = stalledInstance("i-2-2-VM");
+        when(vmInstanceDaoMock.listByHostAndState(hostMockId, State.Starting, State.Stopping, State.Migrating))
+                .thenReturn(Arrays.asList(checked, unchecked));
+        Mockito.doNothing().when(virtualMachineManagerImpl).handlePowerOffReportWithNoPendingJobsOnVM(any());
+
+        assertTrue(virtualMachineManagerImpl.processCommands(hostMockId, 1L, new Command[] {ping}));
+
+        verify(virtualMachineManagerImpl).handlePowerOffReportWithNoPendingJobsOnVM(checked);
+        verify(virtualMachineManagerImpl, never()).handlePowerOffReportWithNoPendingJobsOnVM(unchecked);
+    }
+
+    @Test
+    public void processCommandsPassesTheUncheckedNamesToPowerSync() {
+        Map<String, HostVmStateReportEntry> report = new HashMap<>();
+        PingRoutingCommand ping = prepareRoutingPingFromUpHost(HypervisorType.KVM, report);
+        ping.setUncheckedInstanceNames(Collections.singletonList("i-2-2-VM"));
+
+        assertTrue(virtualMachineManagerImpl.processCommands(hostMockId, 1L, new Command[] {ping}));
+
+        verify(powerStateSyncMock).processHostVmStatePingReport(hostMockId, report, false, Collections.singletonList("i-2-2-VM"));
     }
 }
